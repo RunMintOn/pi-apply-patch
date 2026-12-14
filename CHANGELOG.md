@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.0.1] - 2026-12-15
+
+- Fix missing `edit` and `write` tools after switching from Codex to another provider in resumed or reloaded sessions. Preserve the pre-Codex tool selection across reloads and repair legacy sessions that already lost all three editing tools.
+- Register `apply_patch` inactive by default so resumed transcripts do not activate it before a helper check.
+
 ## [1.0.0] - 2026-11-02
 
 Breaking replacement of the 0.1.0 TypeScript implementation:

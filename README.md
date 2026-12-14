@@ -139,6 +139,12 @@ pi install .
 
 Use `/reload` in an existing Pi session after changing this extension. At session start and provider selection, the extension checks that the helper is an executable regular file. If unavailable, it reports the path and leaves `apply_patch` inactive. Under `openai-codex`, `write` and `edit` stay disabled; switching providers restores their prior activation.
 
+## Provider tool activation
+
+`apply_patch` is registered with `defaultActive: false` so resumed transcripts do not activate it without a helper. `syncToolsForProvider()` owns activation for every provider: `openai-codex` enables `apply_patch` and disables `write`/`edit`; other providers disable `apply_patch` and restore the previously enabled edit tools.
+
+Pi 1.3.0 and later restore a session's model-facing tool loadout from transcript system messages on resume. The extension persists the saved edit-tool names in a `codex-apply-patch:restore-tools` custom session entry on the current branch; only those tools are restored. `session_start` recovers this state, including after `/reload` and branch switches. A transcript without that entry is a legacy session: inspect its tool declarations, and when switching away from a recorded Codex loadout restore `edit`/`write` according to existing activation and `defaultTools`. A legacy transcript already switched away from Codex may have lost all three tools; opening it on another provider repairs that from the recorded Codex loadout. Test seams: the `switching providers`, `resuming a legacy Codex transcript`, and `opening a legacy non-Codex session` cases in `test/adapter.test.mjs`.
+
 To prepare a release tarball, run `npm pack --dry-run` and `npm pack`. The prepack check requires an executable bundled helper. The tarball includes the two TypeScript modules, stripped helper, README/changelog, and license/notice files. Tests, build snapshots, source-build scripts, and host-provided Pi packages are excluded. A git checkout does not include the ignored helper; build it before using a git/local installation.
 
 ## Self-modification continuity

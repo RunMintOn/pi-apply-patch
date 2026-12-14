@@ -1,6 +1,6 @@
 {
   "name": "@runminton/pi-apply-patch",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Codex Rust apply_patch engine for Pi, with confirmed-change recovery and actual diffs",
   "license": "(MIT AND Apache-2.0)",
   "repository": {

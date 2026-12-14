@@ -308,7 +308,7 @@ test("a Pi session exposes apply_patch and read while keeping edit and write dis
   }
 });
 
-test("switching providers restores only the edit tools that were previously enabled", async () => {
+async function providerSession(sessionManager, startOnOtherProvider) {
   delete process.env.PI_CODEX_APPLY_PATCH_HELPER_BIN;
   const resourceLoader = createLoader();
   await resourceLoader.reload();
@@ -316,27 +316,68 @@ test("switching providers restores only the edit tools that were previously enab
     authPath: join(workspace, "switch-auth.json"),
     modelsPath: join(workspace, "switch-models.json"),
   });
-  await modelRuntime.setRuntimeApiKey("anthropic", "local-test-only");
-  const other = modelRuntime.getModel("anthropic", "claude-sonnet-4-5");
+  await modelRuntime.setRuntimeApiKey("deepseek", "local-test-only");
+  const other = modelRuntime.getModel("deepseek", "deepseek-v4-pro");
   assert.ok(other);
   const { session } = await sdk.createAgentSession({
     cwd: workspace,
     agentDir: join(workspace, "agent"),
-    model,
+    model: startOnOtherProvider ? other : model,
     modelRuntime,
     resourceLoader,
     settingsManager: sdk.SettingsManager.inMemory(),
-    sessionManager: sdk.SessionManager.inMemory(workspace),
+    sessionManager,
   });
+  return { session, other };
+}
+
+function legacySession() {
+  const sessionManager = sdk.SessionManager.inMemory(workspace);
+  sessionManager.appendMessage({
+    role: "system", timestamp: Date.now(),
+    toolsAdded: ["read", "bash", "apply_patch"].map(name => ({
+      name, description: name, parameters: { type: "object", properties: {} },
+    })),
+  });
+  sessionManager.appendMessage({ role: "user", content: "hello", timestamp: Date.now() });
+  return sessionManager;
+}
+
+test("switching providers restores only the edit tools enabled before Codex, even after reload", async () => {
+  const { session, other } = await providerSession(sdk.SessionManager.inMemory(workspace), false);
   try {
     session.setActiveToolsByName(["read", "edit"]);
     await session.bindExtensions({});
-    assert.equal(session.getActiveToolNames().includes("edit"), false);
-    assert.equal(session.getActiveToolNames().includes("apply_patch"), true);
+    await session.reload();
+    assert.deepEqual(session.getActiveToolNames().sort(), ["apply_patch", "read"]);
     await session.setModel(other);
-    assert.equal(session.getActiveToolNames().includes("apply_patch"), false);
-    assert.equal(session.getActiveToolNames().includes("edit"), true);
-    assert.equal(session.getActiveToolNames().includes("write"), false);
+    assert.deepEqual(session.getActiveToolNames().sort(), ["edit", "read"]);
+  } finally {
+    session.dispose();
+  }
+});
+
+test("resuming a legacy Codex transcript restores edit and write on switching providers", async () => {
+  const { session, other } = await providerSession(legacySession(), false);
+  try {
+    await session.bindExtensions({});
+    assert.deepEqual(session.getActiveToolNames().sort(), ["apply_patch", "bash", "read"]);
+    await session.setModel(other);
+    assert.deepEqual(session.getActiveToolNames().sort(), ["bash", "edit", "read", "write"]);
+  } finally {
+    session.dispose();
+  }
+});
+
+test("opening a legacy non-Codex session that lost all three editing tools repairs it immediately", async () => {
+  const history = legacySession();
+  history.appendMessage({
+    role: "system", timestamp: Date.now(), toolsRemoved: [{ name: "apply_patch" }],
+  });
+  const { session } = await providerSession(history, true);
+  try {
+    await session.bindExtensions({});
+    assert.deepEqual(session.getActiveToolNames().sort(), ["bash", "edit", "read", "write"]);
   } finally {
     session.dispose();
   }

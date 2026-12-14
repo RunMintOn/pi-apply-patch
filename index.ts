@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { accessSync, constants, existsSync, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { SettingsManager, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type, type Static } from "typebox";
 import { Check } from "typebox/value";
 import { buildDiffView, patchRenderers, type FileChangeRecord } from "./diff-view";
@@ -12,6 +12,7 @@ const DEVELOPMENT_APPLY_PATCH_BINARY = fileURLToPath(new URL("./.build/bin/pi-ap
 const APPLY_PATCH_TOOL_NAME = "apply_patch";
 const OPENAI_CODEX_PROVIDER = "openai-codex";
 const TOOLS_DISABLED_FOR_CODEX = ["write", "edit"] as const;
+const RESTORE_ENTRY = "codex-apply-patch:restore-tools";
 
 // Copied unchanged from OpenAI Codex at c22a06c18070c3e33bd2648c7210a00a2a9f6f80:
 // codex-rs/core/assets/tools/apply_patch.lark (Apache-2.0).
@@ -145,17 +146,44 @@ function requireSupportedPlatform(): void {
   }
 }
 
+function restoredEditTools(pi: ExtensionAPI, ctx: ExtensionContext, reload: boolean): string[] | undefined {
+  const active = pi.getActiveTools();
+  if (TOOLS_DISABLED_FOR_CODEX.some(tool => active.includes(tool))) return;
+
+  const branch = ctx.sessionManager.getBranch().reverse();
+  const saved = branch.find(entry => entry.type === "custom" && entry.customType === RESTORE_ENTRY);
+  if (saved?.type === "custom") {
+    return active.includes(APPLY_PATCH_TOOL_NAME) ? saved.data as string[] : undefined;
+  }
+
+  // Legacy sessions may already have switched away from Codex and lost all three tools.
+  let patchWasActive = active.includes(APPLY_PATCH_TOOL_NAME) || reload;
+  for (const entry of branch) {
+    if (entry.type !== "message" || entry.message.role !== "system") continue;
+    const { toolsAdded, toolsRemoved } = entry.message;
+    if (toolsRemoved?.some(tool => tool.name === APPLY_PATCH_TOOL_NAME)) patchWasActive = true;
+    const removed = TOOLS_DISABLED_FOR_CODEX.filter(name => toolsRemoved?.some(tool => tool.name === name));
+    if (!toolsAdded?.some(tool => tool.name === APPLY_PATCH_TOOL_NAME)) {
+      if (removed.length) return;
+      continue;
+    }
+    if (!patchWasActive) return;
+    if (removed.length) return removed;
+    const defaults = SettingsManager.inMemory({ defaultTools: pi.getSettings().defaultTools }).getDefaultTools();
+    return TOOLS_DISABLED_FOR_CODEX.filter(name => !defaults || defaults.includes(name));
+  }
+}
+
 function syncToolsForProvider(
   pi: ExtensionAPI,
   model: { provider: string } | undefined,
-  restoreTools: Set<string> | undefined,
-  helperAvailable = true,
-): Set<string> | undefined {
+  restoreTools: string[] | undefined,
+  helperAvailable: boolean,
+): string[] | undefined {
   const activeTools = new Set(pi.getActiveTools());
   if (model?.provider === OPENAI_CODEX_PROVIDER) {
-    const previousActive = restoreTools ?? new Set(
-      TOOLS_DISABLED_FOR_CODEX.filter((tool) => activeTools.has(tool)),
-    );
+    const previousActive = restoreTools ?? TOOLS_DISABLED_FOR_CODEX.filter(tool => activeTools.has(tool));
+    if (!restoreTools) pi.appendEntry(RESTORE_ENTRY, previousActive);
     for (const tool of TOOLS_DISABLED_FOR_CODEX) activeTools.delete(tool);
     if (helperAvailable) activeTools.add(APPLY_PATCH_TOOL_NAME);
     else activeTools.delete(APPLY_PATCH_TOOL_NAME);
@@ -164,11 +192,7 @@ function syncToolsForProvider(
   }
 
   activeTools.delete(APPLY_PATCH_TOOL_NAME);
-  if (restoreTools) {
-    for (const tool of restoreTools) activeTools.add(tool);
-    pi.setActiveTools([...activeTools]);
-    return undefined;
-  }
+  for (const tool of restoreTools ?? []) activeTools.add(tool);
   pi.setActiveTools([...activeTools]);
   return undefined;
 }
@@ -222,7 +246,7 @@ function runCodexApplyPatch(
 }
 
 export default function registerCodexApplyPatchHelper(pi: ExtensionAPI): void {
-  let toolsToRestore: Set<string> | undefined;
+  let toolsToRestore: string[] | undefined;
   const syncForModel = (model: { provider: string } | undefined, ctx: ExtensionContext) => {
     let helperAvailable = true;
     if (model?.provider === OPENAI_CODEX_PROVIDER) {
@@ -243,11 +267,15 @@ export default function registerCodexApplyPatchHelper(pi: ExtensionAPI): void {
     toolsToRestore = syncToolsForProvider(pi, model, toolsToRestore, helperAvailable);
   };
 
-  pi.on("session_start", (_event, ctx) => syncForModel(ctx.model, ctx));
+  pi.on("session_start", (event, ctx) => {
+    toolsToRestore = restoredEditTools(pi, ctx, event.reason === "reload");
+    syncForModel(ctx.model, ctx);
+  });
   pi.on("model_select", (event, ctx) => syncForModel(event.model, ctx));
 
   pi.registerTool({
     name: APPLY_PATCH_TOOL_NAME,
+    defaultActive: false,
     label: APPLY_PATCH_TOOL_NAME,
     description:
       "The `apply_patch` tool can be used to edit files. When calling this tool directly, " +

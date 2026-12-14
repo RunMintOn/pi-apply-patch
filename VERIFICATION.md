@@ -268,3 +268,13 @@ These are local CPU observations, not portable timing guarantees or physical ter
 Move checks cover pure moves, edited moves restored from persisted results without rereads, overwritten destinations, move chains, recreated source paths and incomplete records. Ambiguous or incomplete moves deliberately keep the existing complete per-path display. There is no file-identity tracker or new serialized DiffView schema.
 
 The original interactive session was not reloaded. Fullscreen checks ran in a separate temporary session; no human-perceived scroll-latency or terminal screenshot claim is made.
+
+## Provider tool activation regression
+
+Validated against installed Pi **1.10.0** with a scripted SDK model and no provider API call. Before the fix, resuming a transcript that recorded only `read`, `bash` and `apply_patch`, then switching to another provider, left `edit` and `write` inactive as well as removing `apply_patch`.
+
+- `switching providers restores only the edit tools enabled before Codex, even after reload`: verifies only originally enabled `edit` returns after `session.reload()` and a provider switch.
+- `resuming a legacy Codex transcript restores edit and write on switching providers`: verifies both tools return for a transcript without the custom restore entry.
+- `opening a legacy non-Codex session that lost all three editing tools repairs it immediately`: verifies repair when starting directly on another provider.
+
+All three passed. `npm run typecheck` passed with cached TypeScript 5.9.3. `npm test`: **53 passed, 2 failed**; both failures are the same missing original Codex helper comparison executable (`ENOENT`) noted above. `npm pack --dry-run` passed prepack and included the bundled macOS arm64 helper, TypeScript modules, docs and license notices. `npm publish` is pending because the npm registry rejects the local authentication token with HTTP 401.
